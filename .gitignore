@@ -24,3 +24,16 @@ coverage
 
 # Benchmark runs (results/REPORT.md is the one worth keeping)
 packages/benchmarks/results/*/
+
+# Deployment secrets and backups
+.env.*
+!.env.example
+*.sqlite
+*.sqlite3
+*.pem
+*.key
+*.p12
+/secrets/
+/data/
+/backups/
+/llmtrack-backup-*
