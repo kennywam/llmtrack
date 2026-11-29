@@ -7,7 +7,7 @@ services:
     container_name: llmtrack
     restart: unless-stopped
     environment:
-      SECRET_KEY: ${SECRET_KEY}
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set}
       CREATE_SUPERUSER: ${CREATE_SUPERUSER}
       SSL_PROXY: "true"
       DATABASE_URL: sqlite:///data/llmtrack.db
@@ -16,7 +16,7 @@ services:
     volumes:
       - llmtrack-data:/data
     ports:
-      - "127.0.0.1:4100:4000"
+      - "127.0.0.1:${HOST_PORT:-4100}:4000"
     read_only: true
     tmpfs:
       - /tmp:size=64m
@@ -35,10 +35,10 @@ services:
     labels:
       traefik.enable: "true"
       traefik.docker.network: dokploy-network
-      traefik.http.routers.llmtrack-web.rule: Host(`llm.kenyard.dev`)
+      traefik.http.routers.llmtrack-web.rule: "Host(`${APP_DOMAIN:?APP_DOMAIN must be set}`)"
       traefik.http.routers.llmtrack-web.entrypoints: web
       traefik.http.routers.llmtrack-web.middlewares: redirect-to-https@file
-      traefik.http.routers.llmtrack.rule: Host(`llm.kenyard.dev`)
+      traefik.http.routers.llmtrack.rule: "Host(`${APP_DOMAIN:?APP_DOMAIN must be set}`)"
       traefik.http.routers.llmtrack.entrypoints: websecure
       traefik.http.routers.llmtrack.tls.certresolver: letsencrypt
       traefik.http.routers.llmtrack.middlewares: llmtrack-headers
