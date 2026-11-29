@@ -1,0 +1,60 @@
+name: llmtrack
+
+services:
+  llmtrack:
+    image: rustrak/llmtrack:latest
+    pull_policy: always
+    container_name: llmtrack
+    restart: unless-stopped
+    environment:
+      SECRET_KEY: ${SECRET_KEY}
+      CREATE_SUPERUSER: ${CREATE_SUPERUSER}
+      SSL_PROXY: "true"
+      DATABASE_URL: sqlite:///data/llmtrack.db
+      UPSTREAM_TIMEOUT_SECS: "600"
+      RUST_LOG: info
+    volumes:
+      - llmtrack-data:/data
+    ports:
+      - "127.0.0.1:4100:4000"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+    networks: [dokploy-network]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: dokploy-network
+      traefik.http.routers.llmtrack-web.rule: Host(`llm.kenyard.dev`)
+      traefik.http.routers.llmtrack-web.entrypoints: web
+      traefik.http.routers.llmtrack-web.middlewares: redirect-to-https@file
+      traefik.http.routers.llmtrack.rule: Host(`llm.kenyard.dev`)
+      traefik.http.routers.llmtrack.entrypoints: websecure
+      traefik.http.routers.llmtrack.tls.certresolver: letsencrypt
+      traefik.http.routers.llmtrack.middlewares: llmtrack-headers
+      traefik.http.middlewares.llmtrack-headers.headers.stsSeconds: "31536000"
+      traefik.http.middlewares.llmtrack-headers.headers.contentTypeNosniff: "true"
+      traefik.http.middlewares.llmtrack-headers.headers.frameDeny: "true"
+      traefik.http.middlewares.llmtrack-headers.headers.referrerPolicy: same-origin
+      traefik.http.services.llmtrack.loadbalancer.server.port: "4000"
+      traefik.http.services.llmtrack.loadbalancer.healthcheck.path: /health/ready
+      traefik.http.services.llmtrack.loadbalancer.healthcheck.interval: 30s
+      traefik.http.services.llmtrack.loadbalancer.responseforwarding.flushinterval: "-1"
+
+volumes:
+  llmtrack-data:
+    external: true
+
+networks:
+  dokploy-network:
+    external: true
