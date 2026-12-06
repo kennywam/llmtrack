@@ -2,7 +2,7 @@ name: llmtrack
 
 services:
   llmtrack:
-    image: rustrak/llmtrack:latest
+    image: ghcr.io/kennywam/llmtrack:latest
     pull_policy: always
     container_name: llmtrack
     restart: unless-stopped

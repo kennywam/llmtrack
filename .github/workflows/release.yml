@@ -69,10 +69,10 @@ jobs:
           echo "changesets_count=$CHANGESETS"
 
           if [ "$CHANGESETS" -eq "0" ]; then
-            echo "has_changesets=false" >> $GITHUB_OUTPUT
+            echo "has_changesets=false" >> "$GITHUB_OUTPUT"
             echo "📦 No changesets found - this might be a version commit"
           else
-            echo "has_changesets=true" >> $GITHUB_OUTPUT
+            echo "has_changesets=true" >> "$GITHUB_OUTPUT"
             echo "📝 Found $CHANGESETS changeset(s)"
           fi
 
@@ -170,8 +170,8 @@ jobs:
             echo "## Artifacts"
             echo
             echo '```'
-            echo "rustrak/llmtrack:v$VERSION"
-            echo "rustrak/llmtrack:v$VERSION-postgres"
+            echo "ghcr.io/${GITHUB_REPOSITORY,,}:v$VERSION"
+            echo "ghcr.io/${GITHUB_REPOSITORY,,}:v$VERSION-postgres"
             echo '```'
             echo
           } >> "$NOTES_FILE"
@@ -179,9 +179,9 @@ jobs:
           # Which moving tags this build took. Named here because the notes are
           # what an operator reads to decide whether `latest` changed.
           if [[ "$PRERELEASE" == "true" ]]; then
-            echo "Prerelease: also tagged \`next\` and \`next-postgres\` on Docker Hub. \`latest\` does not move." >> "$NOTES_FILE"
+            echo "Prerelease: also tagged \`next\` and \`next-postgres\` on GHCR. \`latest\` does not move." >> "$NOTES_FILE"
           else
-            echo "Also tagged \`latest\` and \`postgres\` on Docker Hub." >> "$NOTES_FILE"
+            echo "Also tagged \`latest\` and \`postgres\` on GHCR." >> "$NOTES_FILE"
           fi
 
           # Pin where the generated "Full Changelog" range starts.
