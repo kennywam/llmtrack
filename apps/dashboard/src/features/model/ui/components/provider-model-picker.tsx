@@ -16,6 +16,11 @@ import { Choice } from '@/shared/ui/components/choice';
 import { useMoney } from '@/shared/ui/hooks/use-money';
 import type { ProviderModelListParams } from '../../api/queries';
 import { listProviderModels, refreshProviderModels } from '../../api/queries';
+import {
+  providerModelRequestKey,
+  providerModelsToToggle,
+  visibleProviderModels,
+} from '../../model/provider-model-discovery';
 
 const PAGE_SIZE = 25;
 
@@ -78,9 +83,9 @@ export function ProviderModelPicker({
       maxPrice,
     ],
   );
-  const requestKey = JSON.stringify([provider, params]);
+  const requestKey = providerModelRequestKey(provider, params);
   const visibleModels = useMemo(
-    () => (loadedKey === requestKey ? models : []),
+    () => visibleProviderModels(models, loadedKey, requestKey),
     [loadedKey, models, requestKey],
   );
 
@@ -136,7 +141,7 @@ export function ProviderModelPicker({
     const updated = await listProviderModels(provider, refreshedParams);
     if (updated.success) {
       setModels(updated.data.data);
-      setLoadedKey(JSON.stringify([provider, refreshedParams]));
+      setLoadedKey(providerModelRequestKey(provider, refreshedParams));
       setTotal(updated.data.total);
       setRefreshedAt(updated.data.refreshed_at);
       onLoaded(
@@ -273,13 +278,7 @@ export function ProviderModelPicker({
             size="xs"
             variant="ghost"
             onClick={() =>
-              visibleModels.forEach((model) => {
-                if (allOnPageSelected) {
-                  if (picked.includes(model.id)) onToggle(model);
-                } else if (!picked.includes(model.id)) {
-                  onToggle(model);
-                }
-              })
+              providerModelsToToggle(visibleModels, picked).forEach(onToggle)
             }
           >
             {allOnPageSelected ? t('picker.clearPage') : t('picker.selectPage')}
