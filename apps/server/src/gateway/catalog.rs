@@ -354,11 +354,20 @@ pub(crate) fn openrouter_prices(body: &str) -> Result<HashMap<String, CatalogEnt
         ) else {
             continue;
         };
-        // These ancillary charges are not modeled by text-token accounting.
-        // In particular, a zero token rate does not make a per-request model free.
-        if ["request", "image", "web_search", "audio", "video"]
-            .iter()
-            .any(|name| rates.get(*name).is_some_and(|v| openrouter_rate(Some(v)) != Some(0)))
+        // A per-request fee is unavoidable and cannot be represented here.
+        // Optional modality/tool fees do not prevent a text estimate, but
+        // must not cause a non-free model to appear completely free.
+        let has_fee = |name: &str| {
+            rates
+                .get(name)
+                .is_some_and(|v| !v.is_null() && openrouter_rate(Some(v)) != Some(0))
+        };
+        if has_fee("request")
+            || (input == 0
+                && output == 0
+                && ["image", "web_search", "audio", "video", "internal_reasoning"]
+                    .iter()
+                    .any(|name| has_fee(name)))
         {
             continue;
         }
@@ -420,7 +429,8 @@ mod tests {
             record("test/unknown", serde_json::json!({"prompt": "0"})),
             record("test/dynamic", serde_json::json!({"prompt": "-1", "completion": "-1"})),
             record("test/request-fee", serde_json::json!({"prompt": "0", "completion": "0", "request": "0.01"})),
-        ]}).to_string();
+        ]})
+        .to_string();
         let mut catalog = Catalog::default();
         catalog.set_openrouter_entries(openrouter_prices(&body).unwrap());
         assert_eq!(catalog.len(), 2);
@@ -429,7 +439,15 @@ mod tests {
         assert_eq!(paid.pricing.tokens.output, 360_000);
         assert_eq!(paid.pricing.tokens.cache_read, Some(3_000));
         assert_eq!(paid.pricing.tokens.cache_write, Some(75_000));
-        assert_eq!(catalog.find("openrouter", "test/free:free").unwrap().pricing.tokens.input, 0);
+        assert_eq!(
+            catalog
+                .find("openrouter", "test/free:free")
+                .unwrap()
+                .pricing
+                .tokens
+                .input,
+            0
+        );
         assert!(catalog.find("openrouter", "test/unknown").is_none());
         assert!(catalog.find("openrouter", "test/dynamic").is_none());
         assert!(catalog.find("openrouter", "test/request-fee").is_none());
