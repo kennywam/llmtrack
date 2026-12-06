@@ -197,3 +197,71 @@ async fn the_catalog_lists_a_providers_models_with_the_id_to_send() {
         "nothing to list for an unknown server"
     );
 }
+
+#[actix_web::test]
+async fn provider_model_discovery_filters_and_paginates_without_changing_price_catalog() {
+    let mut app = test_app().await;
+    app.admin().await;
+
+    let (status, page) = app
+        .call(
+            "GET",
+            "/api/providers/anthropic/models?price=paid&tools=true&min_context=1&per_page=2&page=2",
+            None,
+        )
+        .await;
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["page"], 2);
+    assert_eq!(page["per_page"], 2);
+    assert!(page["total"].as_u64().unwrap() > 2);
+    assert_eq!(page["data"].as_array().unwrap().len(), 2);
+    assert_eq!(page["source"], "price_catalog");
+    assert!(page["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|model| model["supports_tools"] == true));
+}
+
+#[actix_web::test]
+async fn openrouter_discovery_uses_the_persisted_provider_catalogue() {
+    let mut app = test_app().await;
+    app.admin().await;
+    let cached = json!({
+        "models": [{
+            "id": "qwen/qwen4-35b-a3b",
+            "name": "Qwen4 35B A3B",
+            "description": "A cached discovery fixture",
+            "context_length": 65536,
+            "input_modalities": ["text"],
+            "output_modalities": ["text"],
+            "supports_tools": true,
+            "supports_vision": false,
+            "supports_reasoning": true,
+            "prompt_price_per_million": 0.06,
+            "completion_price_per_million": 0.36,
+            "catalog_entry": null
+        }],
+        "refreshed_at": chrono::Utc::now()
+    });
+    llmtrack::services::settings::set(
+        app.pool(),
+        "provider_model_catalog:openrouter",
+        Some(&cached.to_string()),
+    )
+    .await
+    .unwrap();
+
+    let (status, page) = app
+        .call(
+            "GET",
+            "/api/providers/openrouter/models?q=qwen4%2035b&tools=true",
+            None,
+        )
+        .await;
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["source"], "provider_api");
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["data"][0]["id"], "qwen/qwen4-35b-a3b");
+    assert_eq!(page["data"][0]["prompt_price_per_million"], 0.06);
+}

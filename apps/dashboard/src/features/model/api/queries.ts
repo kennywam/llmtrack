@@ -5,6 +5,7 @@ import {
   catalogStatusSchema,
   modelSchema,
   pagedSchema,
+  providerModelsPageSchema,
   providerSchema,
   routerSettingsSchema,
 } from '@/shared/api/schemas';
@@ -25,12 +26,41 @@ export const listModels = (params: ModelListParams = {}) =>
 export const listProviders = () =>
   request('GET', '/api/providers', z.array(providerSchema));
 
-/** The models the price list knows for one provider. */
-export const listProviderModels = (provider: string) =>
+export interface ProviderModelListParams {
+  q?: string;
+  page?: number;
+  per_page?: number;
+  price?: 'free' | 'paid';
+  tools?: boolean;
+  vision?: boolean;
+  reasoning?: boolean;
+  min_context?: number;
+  min_price?: number;
+  max_price?: number;
+}
+
+/** Provider metadata with an optional match in the gateway's price catalog. */
+export const listProviderModels = (
+  provider: string,
+  params: ProviderModelListParams = {},
+) =>
   request(
     'GET',
-    `/api/catalog?${new URLSearchParams({ provider, limit: '1000' })}`,
-    z.array(catalogEntrySchema),
+    `/api/providers/${encodeURIComponent(provider)}/models?${new URLSearchParams(
+      Object.entries(params)
+        .filter(
+          ([, value]) => value !== undefined && value !== false && value !== '',
+        )
+        .map(([key, value]) => [key, String(value)]),
+    )}`,
+    providerModelsPageSchema,
+  );
+
+export const refreshProviderModels = (provider: string) =>
+  request(
+    'POST',
+    `/api/providers/${encodeURIComponent(provider)}/models/refresh`,
+    z.object({ provider: z.string(), entries: z.number() }),
   );
 
 export const getCatalogStatus = () =>
