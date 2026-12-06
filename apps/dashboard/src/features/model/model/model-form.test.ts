@@ -67,6 +67,24 @@ describe('toModelPayloads', () => {
     });
   });
 
+  it('keeps only explicitly selected, unpriced provider ids in the payload', () => {
+    const discovered = mappingFor({
+      key: null,
+      model: 'qwen/qwen4-35b-a3b',
+    });
+    const payloads = toModelPayloads(
+      { ...base, provider: 'openrouter', mappings: [discovered] },
+      'create',
+    );
+    expect(payloads).toHaveLength(1);
+    expect(payloads[0]).toMatchObject({
+      provider: 'openrouter',
+      upstream_model: 'qwen/qwen4-35b-a3b',
+      catalog_key: null,
+      pricing_mode: 'catalog',
+    });
+  });
+
   it('sends a model with no price on purpose as free, without rates', () => {
     const payloads = toModelPayloads(
       {

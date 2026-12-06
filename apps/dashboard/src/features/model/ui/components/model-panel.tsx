@@ -4,7 +4,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { type UseFormReturn, useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { useTranslations } from 'use-intl';
-import type { CatalogEntry, Model, Provider } from '@/shared/api/schemas';
+import type {
+  CatalogEntry,
+  Model,
+  Provider,
+  ProviderModel,
+} from '@/shared/api/schemas';
 import { readableMessage } from '@/shared/lib/form-errors';
 import { Choice } from '@/shared/ui/components/choice';
 import {
@@ -116,22 +121,26 @@ function ModelForm({ model, providers, onClose, onSaved }: ModelFormProps) {
   const provider = providers.find((p) => p.id === form.watch('provider'));
   const mappings = form.watch('mappings');
 
-  const toggle = (entry: CatalogEntry) => {
+  const toggle = (entry: ProviderModel) => {
     const current = form.getValues('mappings');
+    const mapping = mappingFor({
+      key: entry.catalog_entry?.key ?? null,
+      model: entry.id,
+    });
     if (model) {
       form.setValue('mappings', [
         {
-          ...mappingFor(entry),
-          public_name: current[0]?.public_name ?? entry.model,
+          ...mapping,
+          public_name: current[0]?.public_name ?? entry.id,
         },
       ]);
-    } else if (current.some((m) => m.catalog_key === entry.key)) {
+    } else if (current.some((m) => m.upstream_model === entry.id)) {
       form.setValue(
         'mappings',
-        current.filter((m) => m.catalog_key !== entry.key),
+        current.filter((m) => m.upstream_model !== entry.id),
       );
     } else {
-      form.setValue('mappings', [...current, mappingFor(entry)]);
+      form.setValue('mappings', [...current, mapping]);
     }
     form.clearErrors('mappings');
   };
@@ -172,7 +181,7 @@ function ModelForm({ model, providers, onClose, onSaved }: ModelFormProps) {
   const picker = (
     <ProviderModelPicker
       provider={form.watch('provider')}
-      picked={mappings.map((m) => m.catalog_key)}
+      picked={mappings.map((m) => m.upstream_model)}
       onToggle={toggle}
       onCustom={addCustom}
       onLoaded={onLoaded}

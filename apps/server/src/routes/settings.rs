@@ -14,6 +14,14 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
         .route("/api/catalog", web::get().to(search))
         .route("/api/catalog/status", web::get().to(status))
         .route("/api/catalog/sync", web::post().to(sync))
+        .route(
+            "/api/providers/{provider}/models",
+            web::get().to(provider_models),
+        )
+        .route(
+            "/api/providers/{provider}/models/refresh",
+            web::post().to(refresh_provider_models),
+        )
         .route("/api/router-settings", web::get().to(get_router))
         .route("/api/router-settings", web::put().to(set_router));
 }
@@ -90,4 +98,24 @@ async fn status(state: web::Data<AppState>, _: CurrentUser) -> AppResult<HttpRes
 
 async fn sync(state: web::Data<AppState>, _: AdminUser) -> AppResult<HttpResponse> {
     Ok(HttpResponse::Ok().json(catalog::sync(&state).await?))
+}
+
+async fn provider_models(
+    state: web::Data<AppState>,
+    _: CurrentUser,
+    path: web::Path<String>,
+    query: web::Query<crate::services::provider_models::ProviderModelFilter>,
+) -> AppResult<HttpResponse> {
+    Ok(HttpResponse::Ok()
+        .json(crate::services::provider_models::list(&state, &path, &query).await?))
+}
+
+async fn refresh_provider_models(
+    state: web::Data<AppState>,
+    _: AdminUser,
+    path: web::Path<String>,
+) -> AppResult<HttpResponse> {
+    let provider = path.into_inner();
+    let entries = crate::services::provider_models::refresh_provider(&state, &provider).await?;
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "provider": provider, "entries": entries })))
 }

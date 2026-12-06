@@ -130,6 +130,32 @@ export const catalogEntrySchema = z.object({
 });
 export type CatalogEntry = z.infer<typeof catalogEntrySchema>;
 
+export const providerModelSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string().nullable(),
+  context_length: z.number().nullable(),
+  input_modalities: z.array(z.string()),
+  output_modalities: z.array(z.string()),
+  supports_tools: z.boolean(),
+  supports_vision: z.boolean(),
+  supports_reasoning: z.boolean(),
+  prompt_price_per_million: z.number().nullable(),
+  completion_price_per_million: z.number().nullable(),
+  catalog_entry: catalogEntrySchema.nullable(),
+});
+export type ProviderModel = z.infer<typeof providerModelSchema>;
+
+export const providerModelsPageSchema = z.object({
+  data: z.array(providerModelSchema),
+  total: z.number(),
+  page: z.number(),
+  per_page: z.number(),
+  source: z.enum(['provider_api', 'price_catalog']),
+  refreshed_at: z.string().nullable(),
+});
+export type ProviderModelsPage = z.infer<typeof providerModelsPageSchema>;
+
 export const catalogStatusSchema = z.object({
   source: z.enum(['builtin', 'synced']),
   entries: z.number(),

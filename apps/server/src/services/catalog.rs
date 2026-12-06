@@ -3,7 +3,7 @@
 //! does not fall back to the build's snapshot.
 
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,7 +23,7 @@ pub struct CatalogStatus {
 }
 
 /// A catalog entry as the dashboard shows it: rates in dollars.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct EntryView {
     pub key: String,
     /// The id to send the provider (the key without the list's prefix).
