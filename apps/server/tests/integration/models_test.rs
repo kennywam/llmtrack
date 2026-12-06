@@ -520,3 +520,54 @@ fn names(list: &Value) -> Vec<&str> {
         .map(|m| m["name"].as_str().unwrap())
         .collect()
 }
+
+#[actix_web::test]
+async fn openrouter_discovery_rates_reprice_existing_catalog_models_and_preserve_overrides() {
+    let mut app = test_app().await;
+    app.admin().await;
+    let model_id = "test-llmtrack/previously-unpriced";
+    for (name, mode, pricing) in [
+        ("live-catalog", "catalog", Value::Null),
+        ("live-custom", "custom", json!({"input": 1.0, "output": 2.0})),
+        ("live-free", "free", Value::Null),
+    ] {
+        let (status, row) = app.call("POST", "/api/models", Some(json!({
+            "name": name, "provider": "openrouter", "upstream_model": model_id,
+            "pricing_mode": mode, "pricing": pricing, "api_key": "test-key"
+        }))).await;
+        assert_eq!(status, 201, "{row}");
+        assert_eq!(row["catalog_key"], Value::Null);
+    }
+    let body = json!({"data": [{
+        "id": model_id,
+        "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+        "pricing": {"prompt": "0.00000006", "completion": "0.00000036", "input_cache_read": "0.000000003"}
+    }]}).to_string();
+    llmtrack::services::catalog::save_openrouter_prices(&app.state, &body).await.unwrap();
+    // Invalid refreshes must not erase the working overlay.
+    assert!(llmtrack::services::catalog::save_openrouter_prices(&app.state, "{}").await.is_err());
+    let (status, list) = app.call("GET", "/api/models", None).await;
+    assert_eq!(status, 200, "{list}");
+    let rows = list["data"].as_array().unwrap();
+    let catalog = rows.iter().find(|row| row["name"] == "live-catalog").unwrap();
+    assert_eq!(catalog["pricing_source"], "catalog");
+    assert_eq!(catalog["catalog_key"], format!("openrouter/{model_id}"));
+    assert_eq!(catalog["pricing"]["input"], 0.06);
+    assert_eq!(catalog["pricing"]["output"], 0.36);
+    assert_eq!(catalog["pricing"]["cache_read"], 0.003);
+    assert_eq!(catalog["has_api_key"], true);
+    let custom = rows.iter().find(|row| row["name"] == "live-custom").unwrap();
+    assert_eq!(custom["pricing_source"], "custom");
+    assert_eq!(custom["pricing"]["input"], 1.0);
+    let free = rows.iter().find(|row| row["name"] == "live-free").unwrap();
+    assert_eq!(free["pricing_source"], "free");
+    assert_eq!(free["pricing"], Value::Null);
+    // A new process can recover the persisted prices without provider traffic.
+    let restarted = llmtrack::app::AppState::new(
+        app.pool().clone(), crate::common::SECRET.as_bytes(), std::time::Duration::from_secs(5),
+    );
+    llmtrack::services::catalog::load_stored(&restarted).await.unwrap();
+    assert_eq!(restarted.gateway.catalog().find("openrouter", model_id).unwrap().pricing.tokens.input, 60_000);
+    restarted.gateway.set_catalog(llmtrack::gateway::catalog::Catalog::builtin());
+    assert!(restarted.gateway.catalog().find("openrouter", model_id).is_some());
+}

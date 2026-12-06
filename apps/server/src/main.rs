@@ -48,6 +48,7 @@ async fn main() -> io::Result<()> {
     services::catalog::load_stored(&state)
         .await
         .map_err(|e| startup_error("Price catalog", e))?;
+    services::provider_models::spawn_price_refresh(state.clone());
 
     // Detected once, not per worker: the answer cannot change while the
     // process runs.

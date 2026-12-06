@@ -131,18 +131,35 @@ pub fn effective_pricing(model: &LlmModel, catalog: &Catalog) -> (Option<Pricing
         }
         _ => {}
     }
-    match model
-        .catalog_key
-        .as_deref()
-        .and_then(|key| catalog.get(key))
-    {
+    match effective_catalog_entry(model, catalog) {
         Some(entry) => (Some(entry.pricing.clone()), PricingSource::Catalog),
         None => (None, PricingSource::None),
     }
 }
 
+/// Previously registered OpenRouter models may have a null catalog key
+/// because the old snapshot did not list them. Resolve those automatically;
+/// do not replace an explicit catalog selection or match another provider.
+fn effective_catalog_entry<'a>(
+    model: &LlmModel,
+    catalog: &'a Catalog,
+) -> Option<&'a crate::gateway::catalog::CatalogEntry> {
+    match model.catalog_key.as_deref() {
+        Some(key) => catalog.get(key),
+        None if model.provider == "openrouter" => catalog.find("openrouter", &model.upstream_model),
+        None => None,
+    }
+}
+
 pub fn to_response(model: LlmModel, catalog: &Catalog) -> ModelResponse {
     let (pricing, pricing_source) = effective_pricing(&model, catalog);
+    let catalog_key = model.catalog_key.clone().or_else(|| {
+        if pricing_source == PricingSource::Catalog {
+            effective_catalog_entry(&model, catalog).map(|entry| entry.key.clone())
+        } else {
+            None
+        }
+    });
     ModelResponse {
         effective_api_base: model.effective_api_base(),
         has_api_key: model.api_key_encrypted.is_some(),
@@ -156,7 +173,7 @@ pub fn to_response(model: LlmModel, catalog: &Catalog) -> ModelResponse {
         upstream_model: model.upstream_model,
         api_base: model.api_base,
         api_version: model.api_version,
-        catalog_key: model.catalog_key,
+        catalog_key,
         is_active: model.is_active,
         created_at: model.created_at,
         weight: model.weight,
