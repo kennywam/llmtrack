@@ -529,7 +529,11 @@ async fn openrouter_discovery_rates_reprice_existing_catalog_models_and_preserve
     let model_id = "test-llmtrack/previously-unpriced";
     for (name, mode, pricing) in [
         ("live-catalog", "catalog", Value::Null),
-        ("live-custom", "custom", json!({"input": 1.0, "output": 2.0})),
+        (
+            "live-custom",
+            "custom",
+            json!({"input": 1.0, "output": 2.0}),
+        ),
         ("live-free", "free", Value::Null),
     ] {
         let (status, row) = app
@@ -574,7 +578,10 @@ async fn openrouter_discovery_rates_reprice_existing_catalog_models_and_preserve
     assert_eq!(catalog["pricing"]["output"], 0.36);
     assert_eq!(catalog["pricing"]["cache_read"], 0.003);
     assert_eq!(catalog["has_api_key"], true);
-    let custom = rows.iter().find(|row| row["name"] == "live-custom").unwrap();
+    let custom = rows
+        .iter()
+        .find(|row| row["name"] == "live-custom")
+        .unwrap();
     assert_eq!(custom["pricing_source"], "custom");
     assert_eq!(custom["pricing"]["input"], 1.0);
     let free = rows.iter().find(|row| row["name"] == "live-free").unwrap();
@@ -627,5 +634,9 @@ async fn openrouter_discovery_rates_reprice_existing_catalog_models_and_preserve
     restarted
         .gateway
         .set_catalog(llmtrack::gateway::catalog::Catalog::builtin());
-    assert!(restarted.gateway.catalog().find("openrouter", model_id).is_some());
+    assert!(restarted
+        .gateway
+        .catalog()
+        .find("openrouter", model_id)
+        .is_some());
 }

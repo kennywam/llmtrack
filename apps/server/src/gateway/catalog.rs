@@ -112,7 +112,8 @@ impl Catalog {
     }
 
     pub(crate) fn retain_openrouter_entries_from(&mut self, previous: &Self) {
-        self.openrouter_entries.clone_from(&previous.openrouter_entries);
+        self.openrouter_entries
+            .clone_from(&previous.openrouter_entries);
     }
 
     /// The entry for a provider's model id, trying the keys the list files it
@@ -365,9 +366,15 @@ pub(crate) fn openrouter_prices(body: &str) -> Result<HashMap<String, CatalogEnt
         if has_fee("request")
             || (input == 0
                 && output == 0
-                && ["image", "web_search", "audio", "video", "internal_reasoning"]
-                    .iter()
-                    .any(|name| has_fee(name)))
+                && [
+                    "image",
+                    "web_search",
+                    "audio",
+                    "video",
+                    "internal_reasoning",
+                ]
+                .iter()
+                .any(|name| has_fee(name)))
         {
             continue;
         }
