@@ -51,6 +51,7 @@ export function ProviderModelPicker({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshedAt, setRefreshedAt] = useState<string | null>(null);
+  const [loadedKey, setLoadedKey] = useState('');
 
   const params = useMemo<ProviderModelListParams>(
     () => ({
@@ -77,6 +78,11 @@ export function ProviderModelPicker({
       maxPrice,
     ],
   );
+  const requestKey = JSON.stringify([provider, params]);
+  const visibleModels = useMemo(
+    () => (loadedKey === requestKey ? models : []),
+    [loadedKey, models, requestKey],
+  );
 
   useEffect(() => {
     let current = true;
@@ -87,6 +93,7 @@ export function ProviderModelPicker({
         setLoading(false);
         if (!result.success) return;
         setModels(result.data.data);
+        setLoadedKey(requestKey);
         setTotal(result.data.total);
         setRefreshedAt(result.data.refreshed_at);
         onLoaded(
@@ -100,11 +107,13 @@ export function ProviderModelPicker({
       current = false;
       window.clearTimeout(timer);
     };
-  }, [provider, params, onLoaded]);
+  }, [provider, params, onLoaded, requestKey]);
 
-  const selectedOnPage = models.filter((model) => picked.includes(model.id));
+  const selectedOnPage = visibleModels.filter((model) =>
+    picked.includes(model.id),
+  );
   const allOnPageSelected =
-    models.length > 0 && selectedOnPage.length === models.length;
+    visibleModels.length > 0 && selectedOnPage.length === visibleModels.length;
 
   const addCustom = () => {
     if (custom.trim()) onCustom(custom.trim());
@@ -122,9 +131,12 @@ export function ProviderModelPicker({
     toast.success(t('picker.refreshed', { count: result.data.entries }));
     setPage(1);
     // Re-run the current query after the explicit cache refresh.
-    const updated = await listProviderModels(provider, { ...params, page: 1 });
+    setLoading(true);
+    const refreshedParams = { ...params, page: 1 };
+    const updated = await listProviderModels(provider, refreshedParams);
     if (updated.success) {
       setModels(updated.data.data);
+      setLoadedKey(JSON.stringify([provider, refreshedParams]));
       setTotal(updated.data.total);
       setRefreshedAt(updated.data.refreshed_at);
       onLoaded(
@@ -133,6 +145,7 @@ export function ProviderModelPicker({
         ),
       );
     }
+    setLoading(false);
   };
 
   const filterChecks = [
@@ -246,7 +259,7 @@ export function ProviderModelPicker({
           })}
         </p>
       )}
-      {models.length > 0 && (
+      {visibleModels.length > 0 && (
         <div className="flex items-center justify-between text-hint text-fg-subtle">
           <span>
             {t('picker.pageSummary', {
@@ -260,7 +273,7 @@ export function ProviderModelPicker({
             size="xs"
             variant="ghost"
             onClick={() =>
-              models.forEach((model) => {
+              visibleModels.forEach((model) => {
                 if (allOnPageSelected) {
                   if (picked.includes(model.id)) onToggle(model);
                 } else if (!picked.includes(model.id)) {
@@ -274,7 +287,7 @@ export function ProviderModelPicker({
         </div>
       )}
       <div className="max-h-56 divide-y divide-border-divider overflow-y-auto rounded-lg border border-border-subtle bg-surface">
-        {models.map((model) => {
+        {visibleModels.map((model) => {
           const selected = picked.includes(model.id);
           const capabilities = [
             model.supports_tools && 'tools',
@@ -328,7 +341,7 @@ export function ProviderModelPicker({
             </button>
           );
         })}
-        {!loading && models.length === 0 && (
+        {!loading && visibleModels.length === 0 && (
           <p className="px-3 py-4 text-center text-meta text-fg-subtle">
             {t('picker.noMatch')}
           </p>
