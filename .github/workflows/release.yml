@@ -69,10 +69,10 @@ jobs:
           echo "changesets_count=$CHANGESETS"
 
           if [ "$CHANGESETS" -eq "0" ]; then
-            echo "has_changesets=false" >> $GITHUB_OUTPUT
+            echo "has_changesets=false" >> "$GITHUB_OUTPUT"
             echo "📦 No changesets found - this might be a version commit"
           else
-            echo "has_changesets=true" >> $GITHUB_OUTPUT
+            echo "has_changesets=true" >> "$GITHUB_OUTPUT"
             echo "📝 Found $CHANGESETS changeset(s)"
           fi
 
