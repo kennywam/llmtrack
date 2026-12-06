@@ -291,16 +291,24 @@ fn matches(model: &ProviderModel, filter: &ProviderModelFilter) -> bool {
     }
     match filter.price.as_deref() {
         Some("free")
-            if model.prompt_price_per_million.unwrap_or(0.0) != 0.0
-                || model.completion_price_per_million.unwrap_or(0.0) != 0.0 =>
+            if !model
+                .prompt_price_per_million
+                .is_some_and(|price| price == 0.0)
+                || !model
+                    .completion_price_per_million
+                    .is_some_and(|price| price == 0.0) =>
         {
-            return false
+            return false;
         }
         Some("paid")
-            if model.prompt_price_per_million.unwrap_or(0.0) == 0.0
-                && model.completion_price_per_million.unwrap_or(0.0) == 0.0 =>
+            if !model
+                .prompt_price_per_million
+                .is_some_and(|price| price > 0.0)
+                && !model
+                    .completion_price_per_million
+                    .is_some_and(|price| price > 0.0) =>
         {
-            return false
+            return false;
         }
         _ => {}
     }
@@ -431,5 +439,30 @@ mod tests {
         let mut matches = all.into_iter().filter(|m| matches(m, &filter));
         assert_eq!(matches.next().unwrap().id, "paid-tools");
         assert!(matches.next().is_none());
+    }
+
+    #[test]
+    fn free_and_paid_filters_leave_unknown_pricing_unclassified() {
+        let free = record("free", Some(0.0), Some(0.0));
+        let paid = record("paid", Some(0.1), Some(0.2));
+        let unknown = record("unknown", None, None);
+        let filter = |price: &str| ProviderModelFilter {
+            q: None,
+            page: None,
+            per_page: None,
+            price: Some(price.into()),
+            tools: None,
+            vision: None,
+            reasoning: None,
+            min_context: None,
+            min_price: None,
+            max_price: None,
+        };
+        assert!(matches(&free, &filter("free")));
+        assert!(!matches(&paid, &filter("free")));
+        assert!(!matches(&unknown, &filter("free")));
+        assert!(matches(&paid, &filter("paid")));
+        assert!(!matches(&free, &filter("paid")));
+        assert!(!matches(&unknown, &filter("paid")));
     }
 }
