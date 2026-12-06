@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish, e.g. v0.15.0-rc.0"
+        description: "Release tag to publish, e.g. v1.2.3 or v1.2.3-rc.0"
         required: true
         type: string
 
@@ -116,8 +116,9 @@ jobs:
 
       - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push by digest
         id: build
@@ -128,7 +129,8 @@ jobs:
           platforms: ${{ matrix.platform }}
           build-args: ${{ matrix.build-args }}
           outputs: type=image,push-by-digest=true,name-canonical=true,push=true
-          tags: rustrak/llmtrack
+          tags: ghcr.io/${{ github.repository }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
 
       # One empty file named after the digest, so the manifest job can list a
       # directory and get its arguments.
@@ -164,8 +166,9 @@ jobs:
     steps:
       - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -186,7 +189,11 @@ jobs:
           CHANNEL: ${{ needs.version.outputs.channel }}
         run: |
           set -euo pipefail
-          REPO=rustrak/llmtrack
+          REPO="ghcr.io/${GITHUB_REPOSITORY,,}"
+          DIGESTS=()
+          for digest in *; do
+            DIGESTS+=("${REPO}@sha256:${digest}")
+          done
           case "$IMAGE" in
             server-sqlite)
               PINNED="v${VERSION}"
@@ -202,5 +209,5 @@ jobs:
           docker buildx imagetools create \
             -t "${REPO}:${PINNED}" \
             -t "${REPO}:${MOVING}" \
-            $(printf "${REPO}@sha256:%s " *)
+            "${DIGESTS[@]}"
           docker buildx imagetools inspect "${REPO}:${PINNED}"
