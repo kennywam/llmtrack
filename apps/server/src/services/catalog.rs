@@ -13,6 +13,10 @@ use crate::gateway::catalog::{Catalog, CatalogEntry};
 use crate::models::llm_model::PricingUsd;
 use crate::services::settings::{self, PRICE_CATALOG, PRICE_CATALOG_SYNCED_AT};
 
+// Separate from the configured price-list URL and the discovery cache, so a
+// normal price-list sync and a restart cannot discard these estimates.
+const OPENROUTER_PRICES: &str = "openrouter_live_prices_v1";
+
 #[derive(Debug, Serialize)]
 pub struct CatalogStatus {
     /// `builtin` (the snapshot in this binary) or `synced`.
@@ -82,6 +86,22 @@ pub async fn load_stored(state: &AppState) -> AppResult<()> {
             Err(e) => log::error!("stored price catalog unreadable, using the built-in one: {e}"),
         }
     }
+    if let Some(body) = settings::get(&state.pool, OPENROUTER_PRICES).await? {
+        match crate::gateway::catalog::openrouter_prices(&body) {
+            Ok(entries) => state.gateway.set_openrouter_prices(entries),
+            Err(e) => log::warn!("stored OpenRouter prices unreadable: {e}"),
+        }
+    }
+    Ok(())
+}
+
+/// Persist a validated provider catalogue and reprice routes without editing
+/// any model rows, credentials, explicit custom rates or free-price modes.
+pub async fn save_openrouter_prices(state: &AppState, body: &str) -> AppResult<()> {
+    let entries = crate::gateway::catalog::openrouter_prices(body)
+        .map_err(|e| AppError::Upstream(format!("invalid OpenRouter prices: {e}")))?;
+    settings::set(&state.pool, OPENROUTER_PRICES, Some(body)).await?;
+    state.gateway.set_openrouter_prices(entries);
     Ok(())
 }
 

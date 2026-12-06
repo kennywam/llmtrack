@@ -37,9 +37,12 @@ pub struct CatalogEntry {
     pub supports_native_structured_output: bool,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Catalog {
     entries: HashMap<String, CatalogEntry>,
+    // Live OpenRouter rates fill gaps in the configured price list. Existing
+    // entries (including their long-context tiers) retain precedence.
+    openrouter_entries: HashMap<String, CatalogEntry>,
 }
 
 impl Catalog {
@@ -75,30 +78,57 @@ impl Catalog {
                 entries.len()
             ));
         }
-        Ok(Self { entries })
+        Ok(Self {
+            entries,
+            openrouter_entries: HashMap::new(),
+        })
     }
 
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.all_entries().count()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.entries.is_empty() && self.openrouter_entries.is_empty()
     }
 
     pub fn get(&self, key: &str) -> Option<&CatalogEntry> {
-        self.entries.get(key)
+        self.entries
+            .get(key)
+            .or_else(|| self.openrouter_entries.get(key))
+    }
+
+    fn all_entries(&self) -> impl Iterator<Item = &CatalogEntry> {
+        self.entries.values().chain(
+            self.openrouter_entries
+                .iter()
+                .filter(|(key, _)| !self.entries.contains_key(*key))
+                .map(|(_, entry)| entry),
+        )
+    }
+
+    pub(crate) fn set_openrouter_entries(&mut self, entries: HashMap<String, CatalogEntry>) {
+        self.openrouter_entries = entries;
+    }
+
+    pub(crate) fn retain_openrouter_entries_from(&mut self, previous: &Self) {
+        self.openrouter_entries
+            .clone_from(&previous.openrouter_entries);
     }
 
     /// The entry for a provider's model id, trying the keys the list files it
     /// under: `{prefix}/{model}` first, then the bare id.
     pub fn find(&self, provider: &str, upstream_model: &str) -> Option<&CatalogEntry> {
+        // Do not accidentally bill OpenRouter using another provider's bare id.
+        if provider == "openrouter" {
+            return self.get(&format!("openrouter/{upstream_model}"));
+        }
         let prefixed = catalog_prefix(provider).map(|prefix| format!("{prefix}/{upstream_model}"));
         prefixed
             .iter()
             .map(String::as_str)
             .chain(std::iter::once(upstream_model))
-            .find_map(|key| self.entries.get(key))
+            .find_map(|key| self.get(key))
     }
 
     /// The models the list has for one of our providers, filtered by the
@@ -115,8 +145,7 @@ impl Catalog {
         let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
         let prefix = catalog_prefix(provider).map(|p| format!("{p}/"));
         let mut hits: Vec<(&CatalogEntry, String)> = self
-            .entries
-            .values()
+            .all_entries()
             .filter(|e| e.provider == listed_as)
             .filter(|e| words.iter().all(|w| e.key.to_lowercase().contains(w)))
             .map(|e| {
@@ -137,8 +166,7 @@ impl Catalog {
     pub fn search(&self, query: &str, limit: usize) -> Vec<&CatalogEntry> {
         let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
         let mut hits: Vec<&CatalogEntry> = self
-            .entries
-            .values()
+            .all_entries()
             .filter(|e| {
                 let key = e.key.to_lowercase();
                 words
@@ -278,9 +306,162 @@ fn entry(key: &str, e: &Map<String, Value>) -> Option<CatalogEntry> {
     })
 }
 
+/// OpenRouter quotes USD per token as decimal strings (or JSON numbers).
+/// Convert to micro-USD per million, using the gateway's existing money type.
+fn openrouter_rate(value: Option<&Value>) -> Option<i64> {
+    let value = value?;
+    let usd = value
+        .as_f64()
+        .or_else(|| value.as_str()?.parse::<f64>().ok())?;
+    if !usd.is_finite() || !(0.0..=1_000.0).contains(&usd) {
+        return None;
+    }
+    let rate = (usd * 1e12).round() as i64;
+    // A positive but unrepresentably small price is not a free token.
+    Some(if usd > 0.0 { rate.max(1) } else { rate })
+}
+
+/// Parse the same public text catalogue used for discovery. Both token rates
+/// must be explicit; absent, negative (dynamic pricing) or malformed rates
+/// must never be turned into zero. Per-request fees cannot be represented by
+/// the current token pricing engine, so leave those entries unpriced here.
+pub(crate) fn openrouter_prices(body: &str) -> Result<HashMap<String, CatalogEntry>, String> {
+    let root: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
+    let models = root
+        .get("data")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "OpenRouter response has no data array".to_string())?;
+    let mut entries = HashMap::new();
+    for raw in models {
+        let Some(id) = raw.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let has = |value: &Value, item: &str| {
+            value
+                .as_array()
+                .is_some_and(|values| values.iter().any(|v| v.as_str() == Some(item)))
+        };
+        let architecture = &raw["architecture"];
+        if id.is_empty()
+            || !has(&architecture["input_modalities"], "text")
+            || !has(&architecture["output_modalities"], "text")
+        {
+            continue;
+        }
+        let rates = &raw["pricing"];
+        let (Some(input), Some(output)) = (
+            openrouter_rate(rates.get("prompt")),
+            openrouter_rate(rates.get("completion")),
+        ) else {
+            continue;
+        };
+        // A per-request fee is unavoidable and cannot be represented here.
+        // Optional modality/tool fees do not prevent a text estimate, but
+        // must not cause a non-free model to appear completely free.
+        let has_fee = |name: &str| {
+            rates
+                .get(name)
+                .is_some_and(|v| !v.is_null() && openrouter_rate(Some(v)) != Some(0))
+        };
+        if has_fee("request")
+            || (input == 0
+                && output == 0
+                && [
+                    "image",
+                    "web_search",
+                    "audio",
+                    "video",
+                    "internal_reasoning",
+                ]
+                .iter()
+                .any(|name| has_fee(name)))
+        {
+            continue;
+        }
+        let cache_read = openrouter_rate(rates.get("input_cache_read"));
+        let cache_write = openrouter_rate(rates.get("input_cache_write"));
+        let supported = &raw["supported_parameters"];
+        let key = format!("openrouter/{id}");
+        entries.insert(
+            key.clone(),
+            CatalogEntry {
+                key,
+                provider: "openrouter".into(),
+                mode: "chat".into(),
+                pricing: Pricing {
+                    tokens: TokenRates {
+                        input,
+                        output,
+                        cache_read,
+                        cache_write,
+                        ..TokenRates::default()
+                    },
+                    ..Pricing::default()
+                },
+                max_input_tokens: raw["context_length"].as_i64(),
+                max_output_tokens: raw["top_provider"]["max_completion_tokens"].as_i64(),
+                supports_reasoning: has(supported, "reasoning"),
+                supports_prompt_caching: cache_read.is_some() || cache_write.is_some(),
+                supports_vision: has(&architecture["input_modalities"], "image"),
+                supports_function_calling: has(supported, "tools"),
+                supports_native_structured_output: has(supported, "structured_outputs"),
+            },
+        );
+    }
+    if entries.is_empty() {
+        return Err("OpenRouter returned no usable token prices".into());
+    }
+    Ok(entries)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_openrouter_prices_fill_gaps_without_inventing_zero_rates() {
+        let record = |id: &str, pricing: Value| {
+            serde_json::json!({
+                "id": id, "context_length": 100_000,
+                "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+                "supported_parameters": ["tools"], "pricing": pricing,
+            })
+        };
+        let body = serde_json::json!({"data": [
+            record("test/paid", serde_json::json!({
+                "prompt": "0.00000006", "completion": 0.00000036,
+                "input_cache_read": "0.000000003", "input_cache_write": "0.000000075"
+            })),
+            record("test/free:free", serde_json::json!({"prompt": "0", "completion": "0"})),
+            record("test/unknown", serde_json::json!({"prompt": "0"})),
+            record("test/dynamic", serde_json::json!({"prompt": "-1", "completion": "-1"})),
+            record("test/request-fee", serde_json::json!({"prompt": "0", "completion": "0", "request": "0.01"})),
+        ]})
+        .to_string();
+        let mut catalog = Catalog::default();
+        catalog.set_openrouter_entries(openrouter_prices(&body).unwrap());
+        assert_eq!(catalog.len(), 2);
+        let paid = catalog.find("openrouter", "test/paid").unwrap();
+        assert_eq!(paid.pricing.tokens.input, 60_000);
+        assert_eq!(paid.pricing.tokens.output, 360_000);
+        assert_eq!(paid.pricing.tokens.cache_read, Some(3_000));
+        assert_eq!(paid.pricing.tokens.cache_write, Some(75_000));
+        assert_eq!(
+            catalog
+                .find("openrouter", "test/free:free")
+                .unwrap()
+                .pricing
+                .tokens
+                .input,
+            0
+        );
+        assert!(catalog.find("openrouter", "test/unknown").is_none());
+        assert!(catalog.find("openrouter", "test/dynamic").is_none());
+        assert!(catalog.find("openrouter", "test/request-fee").is_none());
+        assert_eq!(catalog.search("test/paid", 10).len(), 1);
+        assert_eq!(catalog.models_for("openrouter", "", 10).len(), 2);
+        assert!(catalog.find("groq", "test/paid").is_none());
+    }
 
     #[test]
     fn the_bundled_snapshot_prices_the_usual_models() {

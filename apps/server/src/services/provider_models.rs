@@ -11,7 +11,8 @@ use crate::error::{AppError, AppResult};
 use crate::gateway::catalog::CatalogEntry;
 use crate::services::{catalog::EntryView, settings};
 
-const CACHE_PREFIX: &str = "provider_model_catalog:";
+// Version the cache so existing deployments refresh once after upgrading.
+const CACHE_PREFIX: &str = "provider_model_catalog:v2:";
 const CACHE_TTL_HOURS: i64 = 6;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -234,6 +235,13 @@ async fn refresh(state: &AppState, provider: &str) -> AppResult<CachedCatalog> {
     let models = source
         .parse(&body, &state.gateway.catalog())
         .map_err(|e| AppError::Upstream(format!("invalid {provider} catalogue: {e}")))?;
+    if provider == "openrouter" {
+        // Discovery remains available even if the response has no usable
+        // prices; retain the last valid price overlay on such a failure.
+        if let Err(e) = crate::services::catalog::save_openrouter_prices(state, &body).await {
+            log::warn!("could not refresh OpenRouter prices: {e}");
+        }
+    }
     let cached = CachedCatalog {
         models,
         refreshed_at: Some(Utc::now()),
@@ -371,6 +379,32 @@ pub async fn list(
         source,
         refreshed_at: catalog.refreshed_at,
     })
+}
+
+/// Production-only background refresh. Existing OpenRouter registrations get
+/// rates even if an admin never opens the picker after upgrading. The existing
+/// six-hour discovery TTL prevents repeated catalogue downloads.
+pub fn spawn_price_refresh(state: actix_web::web::Data<AppState>) {
+    actix_web::rt::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(300));
+        loop {
+            interval.tick().await;
+            let registered = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM models WHERE provider = 'openrouter')",
+            )
+            .fetch_one(&state.pool)
+            .await;
+            match registered {
+                Ok(true) => {
+                    if let Err(e) = load(&state, "openrouter").await {
+                        log::warn!("OpenRouter price refresh failed: {e}");
+                    }
+                }
+                Ok(false) => {}
+                Err(e) => log::warn!("could not check OpenRouter registrations: {e}"),
+            }
+        }
+    });
 }
 
 pub async fn refresh_provider(state: &AppState, provider: &str) -> AppResult<usize> {

@@ -399,8 +399,21 @@ impl Gateway {
     }
 
     /// Replaces the catalog (after a sync) and reprices every route.
-    pub fn set_catalog(&self, catalog: Arc<Catalog>) {
-        *self.catalog.write().expect("poisoned") = catalog;
+    pub fn set_catalog(&self, mut catalog: Arc<Catalog>) {
+        {
+            let mut current = self.catalog.write().expect("poisoned");
+            Arc::make_mut(&mut catalog).retain_openrouter_entries_from(&current);
+            *current = catalog;
+        }
+        self.invalidate();
+    }
+
+    /// Replace only the live OpenRouter overlay, atomically with base syncs.
+    pub(crate) fn set_openrouter_prices(&self, entries: HashMap<String, catalog::CatalogEntry>) {
+        {
+            let mut current = self.catalog.write().expect("poisoned");
+            Arc::make_mut(&mut *current).set_openrouter_entries(entries);
+        }
         self.invalidate();
     }
 
