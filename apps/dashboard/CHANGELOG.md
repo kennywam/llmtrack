@@ -1,5 +1,11 @@
 # @llmtrack/dashboard
 
+## 0.4.2
+
+### Patch Changes
+
+- [`c0a4096`](https://github.com/rustrak/llmtrack/commit/c0a4096eefe0e9907a226aacd3f601e994d2f2c5) Thanks [@kennywam](https://github.com/kennywam)! - Improve OpenRouter model discovery and automatically populate missing catalogue prices from the live provider API, including input, output and cache rates. Preserve manual pricing overrides and refresh stored prices without re-registering models.
+
 ## 0.4.1
 
 ### Patch Changes
